@@ -53,6 +53,7 @@ SITE_RANK = {
     "filmgo": 20,
     "filmvault": 21,
     "cinefy": 22,
+    "streamrip": 23,
     "hdmoviez": 24,
     "tvsboy": 26,
     "vadapav": 28,
@@ -513,13 +514,35 @@ def is_single_episode_ref(name: str, url: str = "") -> bool:
     return False
 
 
+def link_key(url: str) -> str:
+    """Canonical identity for mirror links that differ only by query/signature."""
+    try:
+        u = urlparse(url)
+        host = (u.hostname or "").lower()
+        path = u.path or ""
+        if host in {"pixeldrain.dev", "pixeldrain.com", "pixeldrain.net"} or host.endswith(
+            (".pixeldrain.dev", ".pixeldrain.com")
+        ):
+            m = re.search(r"/(?:api/file|u)/([A-Za-z0-9]+)", path)
+            if m:
+                return "pixeldrain:" + m.group(1)
+        if host.endswith(".r2.cloudflarestorage.com") or host.endswith(".workers.dev"):
+            return f"{host}:{unquote(path).rstrip('/')}"
+    except Exception:
+        pass
+    return url
+
+
 def normalize_items(items: list[Any], type_tag: str, title: str = "") -> list[dict]:
     out, seen = [], set()
     for it in items or []:
         url = link_url(it)
-        if not url or not url.startswith("http") or url in seen:
+        if not url or not url.startswith("http"):
             continue
-        seen.add(url)
+        key = link_key(url)
+        if key in seen:
+            continue
+        seen.add(key)
         raw_name = clean_display_name(link_name(it))
         tags = list(
             dict.fromkeys(
@@ -637,6 +660,7 @@ async def _hunt_events(body: Body, request: Request) -> AsyncIterator[bytes]:
     done = 0
     found = 0
     lock = asyncio.Lock()
+    seen_links: set[str] = set()
     q: asyncio.Queue[dict | None] = asyncio.Queue()
     stop = asyncio.Event()
 
@@ -678,7 +702,16 @@ async def _hunt_events(body: Body, request: Request) -> AsyncIterator[bytes]:
                 done += 1
                 d = done
                 if final:
-                    found += 1
+                    fresh = []
+                    for x in final:
+                        k = link_key(x["url"])
+                        if k in seen_links:
+                            continue
+                        seen_links.add(k)
+                        fresh.append(x)
+                    final = fresh
+                    if final:
+                        found += 1
                 f = found
             if final:
                 await q.put(
