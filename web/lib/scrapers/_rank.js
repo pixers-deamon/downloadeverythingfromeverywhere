@@ -81,7 +81,7 @@ export function siteLabel(name) {
 }
 
 const DIRECT_RE =
-  /(r2\.dev|workers\.dev|foxcloud\.rest|neetflixcdn|drive\.google\.com\/uc|video-downloads\.googleusercontent|vikingfile\.com\/download|download\d*\.mediafire|111477|sermoviedown|highxhd|archive\.org|uupload\.ir|hakunaymatata\.com|vadapav\.mov|tattooin\.ru|public\.animeout|nimbus\.animeout|mydriveku|dl\.anime7\.download|\.mkv($|\?)|\.mp4($|\?)|\.rar($|\?))/i;
+  /(r2\.dev|r2\.cloudflarestorage\.com|workers\.dev|foxcloud\.rest|neetflixcdn|drive\.google\.com\/uc|video-downloads\.googleusercontent|vikingfile\.com\/download|download\d*\.mediafire|111477|sermoviedown|highxhd|archive\.org|uupload\.ir|hakunaymatata\.com|vadapav\.mov|tattooin\.ru|public\.animeout|nimbus\.animeout|mydriveku|dl\.anime7\.download|\.mkv($|\?)|\.mp4($|\?)|\.rar($|\?))/i;
 
 const SEMI_RE =
   /(mega\.nz|gofile\.io|pixeldrain|hubcloud|hubdrive|gdflix|firefiles|clicknupload|fileditch|mediafire\.com|vikingfile\.com|krakenfiles|buzzheavier|drive\.google\.com)/i;
