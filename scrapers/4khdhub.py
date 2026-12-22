@@ -1,10 +1,13 @@
 import re
-from urllib.parse import quote_plus, urljoin
+import time
+from urllib.parse import quote_plus, urljoin, urlparse
 
 from scrapers import _http as requests
 from bs4 import BeautifulSoup
 
 BASE = "https://4khdhub.one"
+MAX_ITEMS = 8
+BUDGET_S = 8.2
 UA = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -102,14 +105,26 @@ def _hub_links(soup_or_html, scope=None, label=""):
     links = []
     nodes = scope.find_all("a", href=True) if scope is not None else root.find_all("a", href=True)
     for a in nodes:
-        href = a["href"]
-        if "hubcloud" in href or "hubdrive" in href:
-            text = a.get_text(" ", strip=True)
-            if label and re.search(r"\.(mkv|mp4|avi|iso|zip|rar)", label, re.I):
-                name = label.strip()
-            else:
-                name = clean_name(label) or clean_name(text) or label or text
-            links.append({"url": href, "name": name, "tags": tags_from(name, text, label)})
+        raw = (a.get("href") or "").strip()
+        href = raw.split()[0] if raw else ""
+        if not href:
+            continue
+        text = a.get_text(" ", strip=True)
+        absu = urljoin(BASE + "/", href)
+        try:
+            host = (urlparse(absu).hostname or "").lower()
+        except Exception:
+            continue
+        is_gate = host.startswith("greenmotors.")
+        if not (is_gate or "hubcloud" in host or "hubcdn" in host):
+            continue
+        if re.search(r"\bhubdrive\b", text, re.I):
+            continue
+        if label and re.search(r"\.(mkv|mp4|avi|iso|zip|rar)", label, re.I):
+            name = label.strip()
+        else:
+            name = clean_name(label) or clean_name(text) or label or text
+        links.append({"url": absu, "name": name, "tags": tags_from(name, text, label)})
     seen, out = set(), []
     for it in links:
         u = it["url"]
@@ -130,6 +145,7 @@ def _section_html(html, start_heading, end_heading=None):
 
 def dlmovie(title, year=None, tmdb_id=None, imdb_id=None):
     try:
+        t0 = time.monotonic()
         q = f"{title} {year}" if year else title
         url = _pick(_search(q), title, year=year, want_series=False)
         if not url:
@@ -145,24 +161,23 @@ def dlmovie(title, year=None, tmdb_id=None, imdb_id=None):
             out.extend(_hub_links(item, label=_item_label(item)))
         if not out:
             out = _hub_links(r.text)
-        from scrapers._resolve import expand
+        from scrapers._resolve import resolve_many
 
-        return expand(requests.Session(), out or _hub_links(r.text))
+        return resolve_many(out[:MAX_ITEMS], deadline=t0 + BUDGET_S)
     except Exception:
         return []
 
 
 def dlseries(title, season, year=None, tmdb_id=None, imdb_id=None):
     try:
+        t0 = time.monotonic()
         url = _pick(_search(title), title, year=year, want_series=True)
         if not url:
             return []
         r = _get(url)
         if not r:
             return []
-        chunk = _section_html(r.text, "Download Complete Season", "Download Individual Episodes")
-        if not chunk:
-            return []
+        chunk = _section_html(r.text, "Download Complete Season", "Download Individual Episodes") or r.text
         soup = BeautifulSoup(chunk, "html.parser")
         s = f"S{int(season):02d}"
         links = []
@@ -175,15 +190,16 @@ def dlseries(title, season, year=None, tmdb_id=None, imdb_id=None):
                 num = item.select_one(".episode-number")
                 if num and num.get_text(strip=True) == s:
                     links.extend(_hub_links(item, label=_item_label(item)))
-        from scrapers._resolve import expand
+        from scrapers._resolve import resolve_many
 
-        return expand(requests.Session(), links)
+        return resolve_many(links[:MAX_ITEMS], deadline=t0 + BUDGET_S)
     except Exception:
         return []
 
 
 def dlseriesepisode(title, season, episode, year=None, tmdb_id=None, imdb_id=None):
     try:
+        t0 = time.monotonic()
         url = _pick(_search(title), title, year=year, want_series=True)
         if not url:
             return []
@@ -197,9 +213,9 @@ def dlseriesepisode(title, season, episode, year=None, tmdb_id=None, imdb_id=Non
             label = _item_label(item)
             if ep in label:
                 links.extend(_hub_links(item, label=label))
-        from scrapers._resolve import expand
+        from scrapers._resolve import resolve_many
 
-        return expand(requests.Session(), links)
+        return resolve_many(links[:MAX_ITEMS], deadline=t0 + BUDGET_S)
     except Exception:
         return []
 
