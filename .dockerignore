@@ -1,0 +1,14 @@
+.git
+.cursor
+.env*
+.venv
+__pycache__
+*.pyc
+*.zip
+web/node_modules
+web/dist
+web/.next
+web/.vinext
+web/.wrangler
+web/.dev.vars*
+web/next-env.d.ts

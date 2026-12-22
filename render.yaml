@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: defe
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /scrape/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NEXT_PUBLIC_SCRAPE_API
+        value: /scrape
+      - key: NEXT_PUBLIC_TMDB_TOKEN
+        sync: false
+      - key: DEFE_CONCURRENCY
+        value: "4"
+      - key: DEFE_LANES
+        value: "4"
