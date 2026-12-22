@@ -533,58 +533,13 @@ def _gather(s, title, year, deadline):
     return cands, q_descs, ranked()
 
 
+MIRRORS = ("cy", "ct", "cx", "po", "rk")
+
+
 def _gate(s, slug, key):
-    headers = {
-        "Referer": f"{BASE}/anime.php?{slug}",
-        "Origin": BASE,
-        "Cookie": f"key={key}",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Cache-Control": "no-cache",
-        "Sec-Fetch-Dest": "document",
-        "Sec-Fetch-Mode": "navigate",
-        "Sec-Fetch-Site": "same-origin",
-    }
-    html = ""
-    try:
-        r = s.get(f"{BASE}/gate.php", params={"key": key}, headers=headers, timeout=TIMEOUT)
-        if r.status_code == 200 and r.text:
-            html = r.text
-    except Exception:
+    if not re.fullmatch(r"[A-Za-z0-9]{16,64}", key or ""):
         return []
-    if not html:
-        return []
-    plain = re.sub(r"<[^>]+>", " ", html)
-    if re.search(r"watch\s+episode\s+on\s+animeheaven\.me", plain, re.I):
-        try:
-            r = s.get(
-                f"{BASE}/gate.php",
-                params={"key": key},
-                headers={"Referer": BASE + "/", "Cookie": f"key={key}"},
-                timeout=TIMEOUT,
-            )
-            html = r.text if r.status_code == 200 else ""
-        except Exception:
-            html = ""
-        if not html:
-            return []
-    out, seen = [], set()
-    for a in BeautifulSoup(html, "html.parser").find_all("a", href=True):
-        href = (a.get("href") or "").strip()
-        if href.startswith("//"):
-            href = "https:" + href
-        if not href.startswith("https://"):
-            continue
-        if "gate.php" in href:
-            continue
-        label = a.get_text(" ", strip=True)
-        if not re.search(r"download", label, re.I) and not re.search(r"\bdwn\s*\(", str(a), re.I):
-            continue
-        if href in seen:
-            continue
-        seen.add(href)
-        out.append(href)
-    mp4 = [u for u in out if ".mp4" in u.lower()]
-    return mp4 or out
+    return [f"https://{MIRRORS[0]}.animeheaven.me/video.mp4?{key}&d"]
 
 
 def _year_ok(years, year):
