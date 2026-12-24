@@ -37,9 +37,11 @@ HUNT_DEADLINE_S = 40.0
 DROP_DEAD_S = 3.0
 CACHE_TTL_HIT = 1800.0
 CACHE_TTL_MISS = 600.0
+CACHE_TTL_MISS_CF = 20.0
 CACHE_MAX = 1500
 SKIP_FAILS = 2
 SKIP_FOR_S = 60.0
+SITE_TIMEOUT_OVERRIDES = {"cinefreak": 12.0}
 
 SITE_RANK = {
     "phonofilm": 10,
@@ -633,10 +635,11 @@ def call_scraper(s: dict, mode: str, kw: dict) -> list[Any]:
 
 async def call_scraper_async(s: dict, mode: str, kw: dict, timeout: float = SITE_DEADLINE_S):
     loop = asyncio.get_running_loop()
+    limit = SITE_TIMEOUT_OVERRIDES.get(s.get("name"), timeout)
     try:
         return await asyncio.wait_for(
             loop.run_in_executor(_executor, call_scraper, s, mode, kw),
-            timeout=timeout,
+            timeout=limit,
         )
     except asyncio.TimeoutError:
         return None
@@ -726,16 +729,23 @@ async def _hunt_events(body: Body, request: Request) -> AsyncIterator[bytes]:
             await q.put({"t": "check", "site": s["name"], "done": done, "total": total})
             key = _ckey(s["name"], mode, kw)
             cached = _cache_get(key)
+            timed_out = False
             if cached is not None:
                 links = cached
             else:
                 links = await call_scraper_async(s, mode, kw, timeout=SITE_DEADLINE_S)
                 if links is None:
+                    timed_out = True
                     _note_timeout(s["name"])
                     links = []
                 else:
                     _note_ok(s["name"])
-                    _cache_put(key, links, CACHE_TTL_HIT if links else CACHE_TTL_MISS)
+                    if links:
+                        _cache_put(key, links, CACHE_TTL_HIT)
+                    elif s["name"] == "cinefreak":
+                        _cache_put(key, links, CACHE_TTL_MISS_CF)
+                    else:
+                        _cache_put(key, links, CACHE_TTL_MISS)
             if links and cached is None:
                 loop = asyncio.get_running_loop()
                 try:

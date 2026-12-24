@@ -202,7 +202,7 @@ def _resolve(rows, t0):
     if not rows:
         return []
     try:
-        return resolve_many(rows, deadline=t0 + BUDGET_S, workers=4)
+        return resolve_many(rows, deadline=t0 + BUDGET_S, workers=2)
     except Exception:
         return rows
 
