@@ -120,6 +120,8 @@ def _probe(s, url):
     if r is None:
         return True
     code = int(getattr(r, "status_code", 0) or 0)
+    if code == 429:  # rate-limited by host; link may still be fine for the user
+        return True
     if code not in (200, 206):
         return False
     ct = str(r.headers.get("content-type") or "").lower()
@@ -149,11 +151,120 @@ def _nexdrive(s, url):
     return [g.group(0)] if g else []
 
 
+def _gdflix_workers(html, base):
+    soup = BeautifulSoup(html or "", "html.parser")
+    resume, other = [], []
+    for a in soup.find_all("a", href=True):
+        href = urljoin(base, (a.get("href") or "").strip())
+        host = (urlparse(href).hostname or "").lower()
+        if not host.endswith(".workers.dev") or is_dead_hub_url(href):
+            continue
+        text = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).upper()
+        if "CLOUD RESUME" in text:
+            resume.append(href)
+        elif "::" in href:
+            other.append(href)
+    return _uniq(resume or other)[:1]
+
+
+def _gdflix_generate(s, page_url, html):
+    """POST the page's generate() form, then poll ?xhr=1 until the
+    workers.dev link is ready (queued files flip after a few seconds)."""
+    mkey = re.search(r"""formData\.append\(\s*["']key["']\s*,\s*["']([^"']+)["']""", html or "")
+    if not mkey:
+        return []
+    mtok = re.search(r"""cf_token\s*=\s*["']([^"']*)["']""", html or "")
+    host = urlparse(page_url).hostname or ""
+    headers = {"x-token": host, "Referer": page_url}
+    try:
+        rp = s.post(
+            page_url,
+            data={
+                "action": "cloud",
+                "key": mkey.group(1),
+                "action_token": mtok.group(1) if mtok else "",
+            },
+            headers=headers,
+            timeout=max(0.3, _remaining(6)),
+        )
+        if not rp or rp.status_code != 200:
+            return []
+        data = rp.json()
+    except Exception:
+        return []
+    tok = data.get("url") or data.get("visit_url") or data.get("Quick_url")
+    if not tok:
+        return []
+    tok_url = urljoin(page_url, str(tok).replace("\\/", "/"))
+    sep = "&" if "?" in tok_url else "?"
+    for _ in range(3):
+        try:
+            rx = s.get(
+                tok_url + sep + "xhr=1",
+                headers={**headers, "X-Requested-With": "XMLHttpRequest"},
+                timeout=max(0.3, _remaining(6)),
+            )
+            if not rx or rx.status_code != 200:
+                return []
+            j = rx.json()
+        except Exception:
+            return []
+        redir = j.get("redirect")
+        if redir:
+            rr = _get(s, urljoin(page_url, str(redir)), headers={"Referer": tok_url})
+            if rr and rr.status_code == 200:
+                direct = _gdflix_workers(rr.text or "", rr.url or page_url)
+                if direct:
+                    return direct
+            return []
+        if j.get("done") or j.get("status") in ("SUCCEEDED", "SUCCESS", "COMPLETED", "DONE"):
+            break
+        time.sleep(0.5)
+    # Task may have finished server-side; the plain cloud page now has the link.
+    rr = _get(s, page_url, headers={"Referer": page_url})
+    if rr and rr.status_code == 200:
+        return _gdflix_workers(rr.text or "", rr.url or page_url)
+    return []
+
+
+def _gdflix_cloud_page(s, href, pages, referer):
+    r2 = _get(s, href, headers={"Referer": referer})
+    if not r2 or r2.status_code != 200:
+        return []
+    page_url = r2.url or href
+    pages.append(page_url)
+    html = r2.text or ""
+    direct = _gdflix_workers(html, page_url)
+    if direct:
+        return direct
+    if re.search(r"Generate Cloud Link|id=[\"']cloud[\"']|In Queue|Please Wait", html):
+        return _gdflix_generate(s, page_url, html)
+    return []
+
+
 def _gdflix(s, url):
     r = _get(s, url)
     if not r or r.status_code != 200:
         return []
-    html = r.text
+    html = r.text or ""
+    # Already on a /cloud/ page: its CLOUD RESUME anchor is a fresh direct link.
+    direct = _gdflix_workers(html, r.url or url)
+    if direct:
+        return direct
+    # FAST CLOUD / TERABOX -> /cloud/<id>/<code>. Ready files embed the
+    # workers.dev link; queued ones need the generate + ?xhr=1 poll.
+    soup = BeautifulSoup(html, "html.parser")
+    pages = []
+    cloud = []
+    for a in soup.find_all("a", href=True):
+        href = urljoin(r.url or url, (a.get("href") or "").strip())
+        if re.search(r"/(?:cloud|cflare)/\d+/[^/\s?#]+", urlparse(href).path or ""):
+            if href not in cloud:
+                cloud.append(href)
+    for href in cloud[:2]:
+        direct = _gdflix_cloud_page(s, href, pages, r.url or url)
+        if direct:
+            return direct
     out = GOFILE.findall(html)
     for m in GOFLIX.finditer(html):
         r2 = _get(s, m.group(0))
