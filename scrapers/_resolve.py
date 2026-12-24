@@ -7,6 +7,7 @@ import base64
 import codecs
 import json
 import re
+import sys
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
@@ -187,10 +188,12 @@ def _gdflix_generate(s, page_url, html):
             headers=headers,
             timeout=max(0.3, _remaining(6)),
         )
+        _gddbg("POST", getattr(rp, "status_code", None), (getattr(rp, "text", "") or "")[:200])
         if not rp or rp.status_code != 200:
             return []
         data = rp.json()
-    except Exception:
+    except Exception as e:
+        _gddbg("POST exc", repr(e)[:200])
         return []
     tok = data.get("url") or data.get("visit_url") or data.get("Quick_url")
     if not tok:
@@ -205,9 +208,12 @@ def _gdflix_generate(s, page_url, html):
                 timeout=max(0.3, _remaining(6)),
             )
             if not rx or rx.status_code != 200:
+                _gddbg("XHR", getattr(rx, "status_code", None), (getattr(rx, "text", "") or "")[:200])
                 return []
             j = rx.json()
-        except Exception:
+            _gddbg("XHR", rx.status_code, str(j)[:200])
+        except Exception as e:
+            _gddbg("XHR exc", repr(e)[:200])
             return []
         redir = j.get("redirect")
         if redir:
@@ -227,8 +233,13 @@ def _gdflix_generate(s, page_url, html):
     return []
 
 
+def _gddbg(*a):
+    print("[gddbg]", *a, file=sys.stderr, flush=True)
+
+
 def _gdflix_cloud_page(s, href, pages, referer):
     r2 = _get(s, href, headers={"Referer": referer})
+    _gddbg("cloud", href[:120], "->", getattr(r2, "status_code", None), (getattr(r2, "url", "") or "")[:120], "len", len((getattr(r2, "text", "") or "")))
     if not r2 or r2.status_code != 200:
         return []
     page_url = r2.url or href
@@ -238,12 +249,15 @@ def _gdflix_cloud_page(s, href, pages, referer):
     if direct:
         return direct
     if re.search(r"Generate Cloud Link|id=[\"']cloud[\"']|In Queue|Please Wait", html):
+        _gddbg("cloud queued -> generate", page_url[:120])
         return _gdflix_generate(s, page_url, html)
+    _gddbg("cloud no direct/no queue; title:", re.sub(r"\s+", " ", (BeautifulSoup(html, "html.parser").get_text(" ", strip=True) or ""))[:200])
     return []
 
 
 def _gdflix(s, url):
     r = _get(s, url)
+    _gddbg("file", url[:120], "->", getattr(r, "status_code", None), (getattr(r, "url", "") or "")[:120], "len", len((getattr(r, "text", "") or "")))
     if not r or r.status_code != 200:
         return []
     html = r.text or ""
@@ -265,6 +279,7 @@ def _gdflix(s, url):
         direct = _gdflix_cloud_page(s, href, pages, r.url or url)
         if direct:
             return direct
+    _gddbg("no workers; cloud=", cloud[:2], "gofile=", len(GOFILE.findall(html)))
     out = GOFILE.findall(html)
     for m in GOFLIX.finditer(html):
         r2 = _get(s, m.group(0))
