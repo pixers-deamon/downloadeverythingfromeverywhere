@@ -430,7 +430,7 @@ def closer(s, url, referer=None):
             return [g.group(0)] if g else []
         return _nexdrive(s, url)
     if "gdflix" in low or "gdlink" in low:
-        return _gdflix(s, url) or [url]
+        return _gdflix(s, url)
     if host.startswith("greenmotors."):
         tgt = _gate(s, url, referer)
         if not tgt:
