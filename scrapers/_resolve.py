@@ -23,7 +23,7 @@ KMHD_HOST = re.compile(
 )
 UNWRAP = re.compile(
     r"nexdrive|gdflix|gdlink|hubcloud|hubdrive|vikingfile\.com/f/|kmhd\.eu|"
-    r"fastdl\.zip/embed|greenmotors\.",
+    r"fastdl\.zip/embed|greenmotors\.|cinecloud\.top/f/",
     re.I,
 )
 DEAD_HUB_HOSTS = frozenset({"hubcloud.ink", "hubcloud.co", "hubcloud.cc", "hubcloud.me", "hubcloud.xyz"})
@@ -116,6 +116,13 @@ def _get(s, url, timeout=6, **kw):
 
 def _probe(s, url):
     """Range GET a final file URL. Keep on network failure; drop 4xx/5xx/HTML."""
+    # CineCloud gate pages are HTML by design (Turnstile interstitial);
+    # probing them would drop every CineFreak result as "dead".
+    try:
+        if (urlparse(url).hostname or "").lower().endswith("cinecloud.top"):
+            return True
+    except Exception:
+        pass
     r = _get(s, url, timeout=5, headers={"Range": "bytes=0-0", "Accept": "*/*"}, allow_redirects=True)
     if r is None:
         return True
@@ -456,6 +463,11 @@ def closer(s, url, referer=None):
         return _viking(s, url)
     if "kmhd.eu" in low:
         return _kmhd(s, url) or [url]
+    if host.endswith("cinecloud.top") and "/f/" in low:
+        # Gate/interstitial page (Turnstile). Buttons + per-link tokens only
+        # appear after a browser-verified unlock; there is no server-side
+        # bypass. Keep the gate link as-is (user completes the check there).
+        return [url]
     return [url]
 
 

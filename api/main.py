@@ -53,6 +53,7 @@ SITE_RANK = {
     "filmgo": 20,
     "filmvault": 21,
     "cinefy": 22,
+    "cinefreak": 23,
     "streamrip": 23,
     "hdmoviez": 24,
     "tvsboy": 26,
@@ -154,6 +155,7 @@ HOSTER_LABEL = [
     (re.compile(r"downloadwella", re.I), "Wella"),
     (re.compile(r"xubster", re.I), "Xubster"),
     (re.compile(r"highxhd", re.I), "HDMoviez"),
+    (re.compile(r"cinecloud\.top", re.I), "CineCloud"),
     (re.compile(r"driveseed|driveleech", re.I), "DriveSeed"),
 ]
 
