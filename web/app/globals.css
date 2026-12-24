@@ -457,7 +457,7 @@ ul.recent-list .recent-row .recent-empty {
   flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
-  flex: 1 1 14rem;
+  flex: 0 1 auto;
 }
 
 .dl-tag,
@@ -555,9 +555,8 @@ button.dl-filter.on {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  justify-content: flex-end;
+  justify-content: flex-start;
   flex: 0 1 auto;
-  margin-left: auto;
 }
 
 .dl-hoster {
