@@ -139,6 +139,7 @@ export async function loadAnime(id) {
     year: yearOf(d),
     imdb_id: null,
     backdrop: backdropOf(d),
+    poster: posterOf(d),
     tagline: "",
     overview: d.synopsis || "",
     tags,

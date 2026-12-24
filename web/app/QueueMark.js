@@ -49,9 +49,11 @@ export default function QueueMark() {
   const siteLabel = latest && latest.sites === 1 ? "site" : "sites";
   const age = latest ? agoText(latest.age) : "";
   const href =
-    latest && latest.tmdb_id != null
-      ? `/${latest.mode === "movie" ? "m" : "s"}/${encodeURIComponent(String(latest.tmdb_id))}`
-      : null;
+    latest && latest.mal_id != null
+      ? `/a/${encodeURIComponent(String(latest.mal_id))}`
+      : latest && latest.tmdb_id != null
+        ? `/${latest.mode === "movie" ? "m" : "s"}/${encodeURIComponent(String(latest.tmdb_id))}`
+        : null;
   const tip = latest
     ? `${n} hunt${n === 1 ? "" : "s"} waiting in the scrape queue. Last cached: ${name} (${latest.sites} ${siteLabel}, ${latest.links} cached ${latest.links === 1 ? "link" : "links"}, ${age}).`
     : `${n} hunt${n === 1 ? "" : "s"} waiting in the scrape queue.`;
@@ -73,7 +75,8 @@ export default function QueueMark() {
             <span className="queue-last-title">{name}</span>
           )}
           <span className="queue-meta">
-            · {latest.sites} {siteLabel} · {age}
+            · {latest.sites} {siteLabel} · {age} ·{" "}
+            <a href="/recent">all recent</a>
           </span>
         </span>
       ) : null}

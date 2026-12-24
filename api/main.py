@@ -212,7 +212,7 @@ _fail_until: dict[str, float] = {}
 
 
 def _ckey(name: str, mode: str, kw: dict) -> tuple:
-    return (name, mode, kw.get("title"), kw.get("year"), kw.get("tmdb_id"), kw.get("season"), kw.get("episode"))
+    return (name, mode, kw.get("title"), kw.get("year"), kw.get("tmdb_id"), kw.get("mal_id"), kw.get("season"), kw.get("episode"))
 
 
 def _cache_get(key: tuple):
@@ -238,15 +238,15 @@ def _cache_put(key: tuple, val: list, ttl: float):
     _cache[key] = (now + ttl, now, val)
 
 
-def _latest_cached() -> dict | None:
-    """Newest still-cached title with at least one non-empty site result."""
+def _recent_cached(limit: int = 48) -> list[dict]:
+    """Newest still-cached titles that have at least one non-empty result."""
     now = time.monotonic()
     media: dict[tuple, dict] = {}
     for key, (exp, written, links) in _cache.items():
         if exp <= now or not links:
             continue
-        mode, title, year, tmdb_id, season, episode = key[1:]
-        mk = (mode, title, year, tmdb_id, season, episode)
+        mode, title, year, tmdb_id, mal_id, season, episode = key[1:]
+        mk = (mode, title, year, tmdb_id, mal_id, season, episode)
         rec = media.get(mk)
         if rec is None:
             rec = media[mk] = {
@@ -254,6 +254,7 @@ def _latest_cached() -> dict | None:
                 "title": title,
                 "year": year,
                 "tmdb_id": tmdb_id,
+                "mal_id": mal_id,
                 "season": season,
                 "episode": episode,
                 "sites": 0,
@@ -264,12 +265,18 @@ def _latest_cached() -> dict | None:
         rec["links"] += len(links)
         if written > rec["written"]:
             rec["written"] = written
-    if not media:
-        return None
-    best = max(media.values(), key=lambda r: r["written"])
-    out = {k: best[k] for k in ("mode", "title", "year", "tmdb_id", "season", "episode", "sites", "links")}
-    out["age"] = round(max(0.0, now - best["written"]), 1)
+    rows = sorted(media.values(), key=lambda r: r["written"], reverse=True)[: max(1, min(limit, 200))]
+    out = []
+    for rec in rows:
+        item = {k: rec[k] for k in ("mode", "title", "year", "tmdb_id", "mal_id", "season", "episode", "sites", "links")}
+        item["age"] = round(max(0.0, now - rec["written"]), 1)
+        out.append(item)
     return out
+
+
+def _latest_cached() -> dict | None:
+    rows = _recent_cached(1)
+    return rows[0] if rows else None
 
 
 def _skip_site(name: str) -> bool:
@@ -611,13 +618,14 @@ def normalize_items(items: list[Any], type_tag: str, title: str = "") -> list[di
 
 def call_scraper(s: dict, mode: str, kw: dict) -> list[Any]:
     mod = s["mod"]
+    call_kw = {k: v for k, v in kw.items() if k != "mal_id"}
     try:
         if mode == "movie":
-            r = mod.dlmovie(**kw)
+            r = mod.dlmovie(**call_kw)
         elif mode == "series":
-            r = mod.dlseries(**kw)
+            r = mod.dlseries(**call_kw)
         else:
-            r = mod.dlseriesepisode(**kw)
+            r = mod.dlseriesepisode(**call_kw)
         return r if isinstance(r, list) else []
     except Exception:
         return []
@@ -641,6 +649,7 @@ def build_kwargs(body: Body, mode: str) -> dict:
         "title": body.title,
         "year": body.year,
         "tmdb_id": None if body.mal_id is not None else body.tmdb_id,
+        "mal_id": body.mal_id,
         "imdb_id": body.imdb_id,
     }
     if mode in ("series", "episode"):
@@ -821,6 +830,11 @@ async def health():
 async def queue():
     lanes = _queue_lanes()
     return {"shortest": min(lanes) if lanes else 0, "lanes": lanes, "latest": _latest_cached()}
+
+
+@app.get("/recent")
+async def recent(limit: int = 48):
+    return {"items": _recent_cached(limit)}
 
 
 @app.get("/")
