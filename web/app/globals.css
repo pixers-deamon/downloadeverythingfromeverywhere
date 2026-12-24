@@ -68,9 +68,11 @@ textarea::placeholder {
 
 #header {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  column-gap: 12px;
+  row-gap: 2px;
   margin-bottom: 4px;
 }
 
@@ -103,6 +105,86 @@ textarea::placeholder {
 
 .site-guide-link:hover {
   text-decoration: underline;
+}
+
+.queue-mark {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  row-gap: 1px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.queue-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.queue-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3dba6a;
+  flex-shrink: 0;
+}
+
+.queue-now.busy .queue-dot {
+  background: #d4a017;
+  animation: queue-pulse 1s ease-in-out infinite;
+}
+
+@keyframes queue-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.queue-last {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+
+.queue-last-label,
+.queue-meta {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.queue-last-title {
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+a.queue-last-title {
+  text-decoration: none;
+}
+
+a.queue-last-title:hover,
+a.queue-last-title:focus-visible {
+  text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .queue-now.busy .queue-dot {
+    animation: none;
+  }
 }
 
 form.search {
@@ -499,6 +581,11 @@ button.dl-filter.on {
 
   #header {
     justify-content: center;
+  }
+
+  .queue-mark {
+    justify-content: center;
+    font-size: 11px;
   }
 
   #header h1,

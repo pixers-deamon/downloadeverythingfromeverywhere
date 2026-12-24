@@ -202,7 +202,7 @@ class _Lane:
 
 
 _lanes = [_Lane() for _ in range(LANES)]
-_cache: dict[tuple, tuple[float, list]] = {}
+_cache: dict[tuple, tuple[float, float, list]] = {}
 _fail_n: dict[str, int] = {}
 _fail_until: dict[str, float] = {}
 
@@ -215,7 +215,7 @@ def _cache_get(key: tuple):
     rec = _cache.get(key)
     if not rec:
         return None
-    exp, val = rec
+    exp, _, val = rec
     if exp < time.monotonic():
         _cache.pop(key, None)
         return None
@@ -225,12 +225,47 @@ def _cache_get(key: tuple):
 def _cache_put(key: tuple, val: list, ttl: float):
     if len(_cache) >= CACHE_MAX:
         now = time.monotonic()
-        for k, (exp, _) in list(_cache.items()):
+        for k, (exp, _, _) in list(_cache.items()):
             if exp < now:
                 _cache.pop(k, None)
         while len(_cache) >= CACHE_MAX and _cache:
             _cache.pop(next(iter(_cache)))
-    _cache[key] = (time.monotonic() + ttl, val)
+    now = time.monotonic()
+    _cache[key] = (now + ttl, now, val)
+
+
+def _latest_cached() -> dict | None:
+    """Newest still-cached title with at least one non-empty site result."""
+    now = time.monotonic()
+    media: dict[tuple, dict] = {}
+    for key, (exp, written, links) in _cache.items():
+        if exp <= now or not links:
+            continue
+        mode, title, year, tmdb_id, season, episode = key[1:]
+        mk = (mode, title, year, tmdb_id, season, episode)
+        rec = media.get(mk)
+        if rec is None:
+            rec = media[mk] = {
+                "mode": mode,
+                "title": title,
+                "year": year,
+                "tmdb_id": tmdb_id,
+                "season": season,
+                "episode": episode,
+                "sites": 0,
+                "links": 0,
+                "written": 0.0,
+            }
+        rec["sites"] += 1
+        rec["links"] += len(links)
+        if written > rec["written"]:
+            rec["written"] = written
+    if not media:
+        return None
+    best = max(media.values(), key=lambda r: r["written"])
+    out = {k: best[k] for k in ("mode", "title", "year", "tmdb_id", "season", "episode", "sites", "links")}
+    out["age"] = round(max(0.0, now - best["written"]), 1)
+    return out
 
 
 def _skip_site(name: str) -> bool:
@@ -781,7 +816,7 @@ async def health():
 @app.get("/queue")
 async def queue():
     lanes = _queue_lanes()
-    return {"shortest": min(lanes) if lanes else 0, "lanes": lanes}
+    return {"shortest": min(lanes) if lanes else 0, "lanes": lanes, "latest": _latest_cached()}
 
 
 @app.get("/")
