@@ -26,6 +26,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=7860 \
     DEFE_CONCURRENCY=4 \
     DEFE_LANES=4 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    DEFE_CF_BROWSER=1 \
     NODE_OPTIONS=--max-old-space-size=160
 
 COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
@@ -38,6 +40,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY api/requirements.txt api/requirements.txt
 RUN pip install -r api/requirements.txt
+RUN patchright install --with-deps chromium
 
 COPY api api
 COPY scrapers scrapers

@@ -17,3 +17,5 @@ services:
         value: "4"
       - key: DEFE_LANES
         value: "4"
+      - key: DEFE_CF_BROWSER
+        value: "1"

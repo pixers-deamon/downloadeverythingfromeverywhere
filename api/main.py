@@ -156,6 +156,8 @@ HOSTER_LABEL = [
     (re.compile(r"xubster", re.I), "Xubster"),
     (re.compile(r"highxhd", re.I), "HDMoviez"),
     (re.compile(r"cinecloud\.top", re.I), "CineCloud"),
+    (re.compile(r"\.r2\.dev/", re.I), "CineCloud FSL"),
+    (re.compile(r"\.r2\.cloudflarestorage\.com/neodrive/", re.I), "CineCloud V2"),
     (re.compile(r"driveseed|driveleech", re.I), "DriveSeed"),
 ]
 

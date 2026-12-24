@@ -1,9 +1,11 @@
 import re
+import time
 from urllib.parse import quote_plus, unquote, urljoin
 
 from bs4 import BeautifulSoup
 
 from scrapers import _http as requests
+from scrapers._resolve import resolve_many
 from scrapers._tags import item as tag_item
 
 BASE = "https://cinefreak.net"
@@ -14,6 +16,7 @@ UA = {
     )
 }
 TIMEOUT = 20
+BUDGET_S = 8.0
 EP_ROW = re.compile(r"^(es|ps)(\d+)e(\d+)(?:-(\d+))?$", re.I)
 
 
@@ -195,34 +198,49 @@ def _series_rows(soup, title, season, episode=None, pack=True):
     return _dedupe(items)
 
 
+def _resolve(rows, t0):
+    if not rows:
+        return []
+    try:
+        return resolve_many(rows, deadline=t0 + BUDGET_S, workers=4)
+    except Exception:
+        return rows
+
+
 def dlmovie(title, year=None, tmdb_id=None, imdb_id=None):
+    t0 = time.monotonic()
     try:
         s = requests.Session()
         soup = _post(s, title, year=year)
-        return _movie_rows(soup) if soup else []
+        rows = _movie_rows(soup) if soup else []
+        return _resolve(rows, t0)
     except Exception:
         return []
 
 
 def dlseries(title, season, year=None, tmdb_id=None, imdb_id=None):
+    t0 = time.monotonic()
     try:
         s = requests.Session()
         soup = _post(s, title, year=year, season=season)
         if not soup:
             return []
         rows = _series_rows(soup, title, season, pack=True)
-        if rows:
-            return rows
-        rows = _series_rows(soup, title, season, pack=False)
-        return rows or _movie_rows(soup)
+        if not rows:
+            rows = _series_rows(soup, title, season, pack=False)
+        if not rows:
+            rows = _movie_rows(soup)
+        return _resolve(rows, t0)
     except Exception:
         return []
 
 
 def dlseriesepisode(title, season, episode, year=None, tmdb_id=None, imdb_id=None):
+    t0 = time.monotonic()
     try:
         s = requests.Session()
         soup = _post(s, title, year=year, season=season)
-        return _series_rows(soup, title, season, episode=episode, pack=False) if soup else []
+        rows = _series_rows(soup, title, season, episode=episode, pack=False) if soup else []
+        return _resolve(rows, t0)
     except Exception:
         return []

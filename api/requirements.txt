@@ -8,3 +8,4 @@ lxml>=5.0.0
 curl_cffi>=0.7.0
 pyparsing>=3.0.0
 requests-toolbelt>=1.0.0
+patchright>=1.64

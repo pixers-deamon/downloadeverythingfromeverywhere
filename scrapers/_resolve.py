@@ -1,4 +1,5 @@
-"""Follow public download hops toward direct file URLs. No captcha/shortener bypass."""
+"""Follow public download hops toward direct file URLs."""
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -114,15 +115,55 @@ def _get(s, url, timeout=6, **kw):
         return None
 
 
-def _probe(s, url):
-    """Range GET a final file URL. Keep on network failure; drop 4xx/5xx/HTML."""
-    # CineCloud gate pages are HTML by design (Turnstile interstitial);
-    # probing them would drop every CineFreak result as "dead".
+_CC_GATE_RE = re.compile(r"^https://(?:[^/]+\.)?cinecloud\.top/f/[\w-]+", re.I)
+
+
+def _cinecloud_direct(s, url):
+    """Gate link -> real direct file URL, or None.
+
+    Cheap path first: the gate <title> is the filename and some files live
+    on known public R2 buckets. Browser unlock (patchright) is the fallback
+    and is only attempted when DEFE_CF_BROWSER=1; otherwise the gate link
+    is kept as-is.
+    """
+    low = (url or "").lower()
+    if "cinecloud.top" not in low or "/f/" not in low:
+        return None
     try:
-        if (urlparse(url).hostname or "").lower().endswith("cinecloud.top"):
-            return True
+        from scrapers._cfbrowser import bucket_guess
+        from scrapers._cfbrowser import _probe_real
+
+        r = _get(s, url)
+        if not r or r.status_code != 200:
+            return None
+        m = re.search(r"<title>(.*?)</title>", r.text or "", re.S | re.I)
+        title = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+        filename = re.sub(r"^CineCloud\s*\|\s*", "", title).strip()
+        for cand in bucket_guess(filename):
+            if _probe_real(cand):
+                return cand
     except Exception:
         pass
+    if os.environ.get("DEFE_CF_BROWSER") == "1":
+        rem = _remaining(30.0)
+        if rem >= 5.0:
+            try:
+                from scrapers._cfbrowser import _resolve_in_browser, _probe_real
+
+                direct = _resolve_in_browser(url, timeout_s=rem)
+                if direct and _probe_real(direct):
+                    return direct
+            except Exception:
+                pass
+    return None
+
+
+def _probe(s, url):
+    """Range GET a final file URL. Keep on network failure; drop 4xx/5xx/HTML."""
+    # CineCloud direct file URLs (public R2) are probed normally; the
+    # gate pages themselves are HTML by design and must be kept.
+    if _CC_GATE_RE.search(url or ""):
+        return True
     r = _get(s, url, timeout=5, headers={"Range": "bytes=0-0", "Accept": "*/*"}, allow_redirects=True)
     if r is None:
         return True
@@ -464,10 +505,11 @@ def closer(s, url, referer=None):
     if "kmhd.eu" in low:
         return _kmhd(s, url) or [url]
     if host.endswith("cinecloud.top") and "/f/" in low:
-        # Gate/interstitial page (Turnstile). Buttons + per-link tokens only
-        # appear after a browser-verified unlock; there is no server-side
-        # bypass. Keep the gate link as-is (user completes the check there).
-        return [url]
+        try:
+            d = _cinecloud_direct(s, url)
+        except Exception:
+            d = None
+        return [d] if d else [url]
     return [url]
 
 
