@@ -1,4 +1,5 @@
 import re
+import time
 from urllib.parse import quote
 
 from scrapers import _http as requests
@@ -11,6 +12,7 @@ UA = {
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 }
 TIMEOUT = 20
+BUDGET_S = 8.0
 DL_RE = re.compile(r"(gdlink\.dev|gdflix\.dev)/file/", re.I)
 
 
@@ -104,15 +106,21 @@ def _dl_links(s, html, prefix=""):
 
 
 def dlmovie(title, year=None, tmdb_id=None, imdb_id=None):
+    t0 = time.monotonic()
     try:
         s = _session()
         url = _pick_path(s, _search_links(s, title, "movie"), title, year=year)
         if not url:
             return []
         r = s.get(url, timeout=TIMEOUT)
-        from scrapers._resolve import expand
+        from scrapers._resolve import resolve_many
 
-        return expand(s, _dl_links(s, r.text, f"{title} ({year})" if year else title) or [])
+        return resolve_many(
+            _dl_links(s, r.text, f"{title} ({year})" if year else title) or [],
+            deadline=t0 + BUDGET_S,
+            workers=4,
+            probe_final=False,
+        )
     except Exception:
         return []
 
@@ -122,6 +130,7 @@ def dlseries(title, season, year=None, tmdb_id=None, imdb_id=None):
 
 
 def dlseriesepisode(title, season, episode, year=None, tmdb_id=None, imdb_id=None):
+    t0 = time.monotonic()
     try:
         s = _session()
         show = _pick_path(s, _search_links(s, title, "tv-show"), title, year=year)
@@ -130,9 +139,14 @@ def dlseriesepisode(title, season, episode, year=None, tmdb_id=None, imdb_id=Non
         r = s.get(url, timeout=TIMEOUT)
         if r.status_code != 200:
             return []
-        from scrapers._resolve import expand
+        from scrapers._resolve import resolve_many
 
-        return expand(s, _dl_links(s, r.text, f"{title} S{int(season):02d}E{int(episode):02d}") or [])
+        return resolve_many(
+            _dl_links(s, r.text, f"{title} S{int(season):02d}E{int(episode):02d}") or [],
+            deadline=t0 + BUDGET_S,
+            workers=4,
+            probe_final=False,
+        )
     except Exception:
         return []
 

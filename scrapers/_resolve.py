@@ -7,7 +7,6 @@ import base64
 import codecs
 import json
 import re
-import sys
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
@@ -188,12 +187,10 @@ def _gdflix_generate(s, page_url, html):
             headers=headers,
             timeout=max(0.3, _remaining(6)),
         )
-        _gddbg("POST", getattr(rp, "status_code", None), (getattr(rp, "text", "") or "")[:200])
         if not rp or rp.status_code != 200:
             return []
         data = rp.json()
-    except Exception as e:
-        _gddbg("POST exc", repr(e)[:200])
+    except Exception:
         return []
     tok = data.get("url") or data.get("visit_url") or data.get("Quick_url")
     if not tok:
@@ -208,12 +205,9 @@ def _gdflix_generate(s, page_url, html):
                 timeout=max(0.3, _remaining(6)),
             )
             if not rx or rx.status_code != 200:
-                _gddbg("XHR", getattr(rx, "status_code", None), (getattr(rx, "text", "") or "")[:200])
                 return []
             j = rx.json()
-            _gddbg("XHR", rx.status_code, str(j)[:200])
-        except Exception as e:
-            _gddbg("XHR exc", repr(e)[:200])
+        except Exception:
             return []
         redir = j.get("redirect")
         if redir:
@@ -233,36 +227,46 @@ def _gdflix_generate(s, page_url, html):
     return []
 
 
-def _gddbg(*a):
-    print("[gddbg]", *a, file=sys.stderr, flush=True)
+def _jina_get(s, url):
+    """Fetch through r.jina.ai when Cloudflare blocks the server's IP."""
+    r = _get(
+        s,
+        "https://r.jina.ai/" + url,
+        timeout=8,
+        headers={"Accept": "text/plain", "X-Return-Format": "html"},
+    )
+    return r if r is not None and r.status_code == 200 else None
 
 
 def _gdflix_cloud_page(s, href, pages, referer):
     r2 = _get(s, href, headers={"Referer": referer})
-    _gddbg("cloud", href[:120], "->", getattr(r2, "status_code", None), (getattr(r2, "url", "") or "")[:120], "len", len((getattr(r2, "text", "") or "")))
+    proxied = not r2 or r2.status_code != 200
+    if proxied:
+        r2 = _jina_get(s, href)
     if not r2 or r2.status_code != 200:
         return []
-    page_url = r2.url or href
+    page_url = href if proxied else (r2.url or href)
     pages.append(page_url)
     html = r2.text or ""
     direct = _gdflix_workers(html, page_url)
     if direct:
         return direct
     if re.search(r"Generate Cloud Link|id=[\"']cloud[\"']|In Queue|Please Wait", html):
-        _gddbg("cloud queued -> generate", page_url[:120])
-        return _gdflix_generate(s, page_url, html)
-    _gddbg("cloud no direct/no queue; title:", re.sub(r"\s+", " ", (BeautifulSoup(html, "html.parser").get_text(" ", strip=True) or ""))[:200])
+        return [] if proxied else _gdflix_generate(s, page_url, html)
     return []
 
 
 def _gdflix(s, url):
     r = _get(s, url)
-    _gddbg("file", url[:120], "->", getattr(r, "status_code", None), (getattr(r, "url", "") or "")[:120], "len", len((getattr(r, "text", "") or "")))
+    proxied = not r or r.status_code != 200
+    if proxied:
+        r = _jina_get(s, url)
     if not r or r.status_code != 200:
         return []
     html = r.text or ""
+    base = url if proxied else (r.url or url)
     # Already on a /cloud/ page: its CLOUD RESUME anchor is a fresh direct link.
-    direct = _gdflix_workers(html, r.url or url)
+    direct = _gdflix_workers(html, base)
     if direct:
         return direct
     # FAST CLOUD / TERABOX -> /cloud/<id>/<code>. Ready files embed the
@@ -271,15 +275,14 @@ def _gdflix(s, url):
     pages = []
     cloud = []
     for a in soup.find_all("a", href=True):
-        href = urljoin(r.url or url, (a.get("href") or "").strip())
+        href = urljoin(base, (a.get("href") or "").strip())
         if re.search(r"/(?:cloud|cflare)/\d+/[^/\s?#]+", urlparse(href).path or ""):
             if href not in cloud:
                 cloud.append(href)
     for href in cloud[:2]:
-        direct = _gdflix_cloud_page(s, href, pages, r.url or url)
+        direct = _gdflix_cloud_page(s, href, pages, base)
         if direct:
             return direct
-    _gddbg("no workers; cloud=", cloud[:2], "gofile=", len(GOFILE.findall(html)))
     out = GOFILE.findall(html)
     for m in GOFLIX.finditer(html):
         r2 = _get(s, m.group(0))
