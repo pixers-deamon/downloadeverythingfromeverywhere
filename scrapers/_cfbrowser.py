@@ -67,6 +67,31 @@ def bucket_guess(filename):
         yield b + enc
 
 
+_browser = None
+_browser_pw = None
+
+
+def _get_browser():
+    global _browser, _browser_pw
+    if _browser is not None:
+        return _browser
+    from patchright.sync_api import sync_playwright
+
+    _browser_pw = sync_playwright().start()
+    try:
+        _browser = _browser_pw.chromium.launch(
+            channel="chrome",
+            headless=True,
+            args=[f"--user-agent={_UA}", "--no-sandbox"],
+        )
+    except Exception:
+        _browser = _browser_pw.chromium.launch(
+            headless=True,
+            args=[f"--user-agent={_UA}", "--no-sandbox"],
+        )
+    return _browser
+
+
 def _resolve_in_browser(gate_url, timeout_s=30.0):
     if not _BROWSER_LOCK.acquire(timeout=max(0.1, timeout_s)):
         return None
@@ -78,23 +103,10 @@ def _resolve_in_browser(gate_url, timeout_s=30.0):
 
 def _resolve_in_browser_once(gate_url, timeout_s=30.0):
     """Return a direct file URL, or None (unlocked tokens are per-session)."""
-    from patchright.sync_api import sync_playwright
-
     deadline = time.monotonic() + max(8.0, timeout_s)
-    playwright = sync_playwright().start()
-    browser = None
+    browser = _get_browser()
+    ctx = None
     try:
-        try:
-            browser = playwright.chromium.launch(
-                channel="chrome",
-                headless=True,
-                args=[f"--user-agent={_UA}", "--no-sandbox"],
-            )
-        except Exception:
-            browser = playwright.chromium.launch(
-                headless=True,
-                args=[f"--user-agent={_UA}", "--no-sandbox"],
-            )
         ctx = browser.new_context(user_agent=_UA)
         page = ctx.new_page()
         buttons = []
@@ -166,11 +178,7 @@ def _resolve_in_browser_once(gate_url, timeout_s=30.0):
         return None
     finally:
         try:
-            if browser:
-                browser.close()
-        except Exception:
-            pass
-        try:
-            playwright.stop()
+            if ctx:
+                ctx.close()
         except Exception:
             pass

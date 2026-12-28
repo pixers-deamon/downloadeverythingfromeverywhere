@@ -41,7 +41,7 @@ CACHE_TTL_MISS_CF = 20.0
 CACHE_MAX = 1500
 SKIP_FAILS = 2
 SKIP_FOR_S = 60.0
-SITE_TIMEOUT_OVERRIDES = {"cinefreak": 12.0}
+SITE_TIMEOUT_OVERRIDES = {"cinefreak": 35.0}
 
 SITE_RANK = {
     "phonofilm": 10,

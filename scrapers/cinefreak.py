@@ -17,6 +17,7 @@ UA = {
 }
 TIMEOUT = 20
 BUDGET_S = 8.0
+BUDGET_EPISODE_S = 30.0
 EP_ROW = re.compile(r"^(es|ps)(\d+)e(\d+)(?:-(\d+))?$", re.I)
 
 
@@ -198,11 +199,31 @@ def _series_rows(soup, title, season, episode=None, pack=True):
     return _dedupe(items)
 
 
-def _resolve(rows, t0):
+def _order_for_resolve(rows):
+    def rank(r):
+        n = str(r.get("name") or "") if isinstance(r, dict) else ""
+        if "2160p" in n or "4K" in n:
+            return (0, n)
+        if "1080p" in n:
+            return (1, n)
+        if "720p" in n:
+            return (2, n)
+        if "480p" in n:
+            return (3, n)
+        return (4, n)
+
+    return sorted(rows, key=rank)
+
+
+def _resolve(rows, t0, budget_s=None):
     if not rows:
         return []
     try:
-        return resolve_many(rows, deadline=t0 + BUDGET_S, workers=2)
+        return resolve_many(
+            _order_for_resolve(rows),
+            deadline=t0 + (budget_s or BUDGET_S),
+            workers=2,
+        )
     except Exception:
         return rows
 
@@ -241,6 +262,6 @@ def dlseriesepisode(title, season, episode, year=None, tmdb_id=None, imdb_id=Non
         s = requests.Session()
         soup = _post(s, title, year=year, season=season)
         rows = _series_rows(soup, title, season, episode=episode, pack=False) if soup else []
-        return _resolve(rows, t0)
+        return _resolve(rows, t0, budget_s=BUDGET_EPISODE_S)
     except Exception:
         return []
