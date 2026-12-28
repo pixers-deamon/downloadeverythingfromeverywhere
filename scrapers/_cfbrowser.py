@@ -5,8 +5,9 @@ once the browser passes it, the server injects server buttons whose
 hrefs are one-shot per-link tokens. Following an FSL/V2 token with the
 unlocked session's cookies gives a 307 to the real file.
 
-Browser: patchright + installed Chrome (headless). Import is lazy at call
-time so the API still runs when the dependency/browser is absent."""
+Browser: patchright, headless Chromium (bundled first; local fallback
+to installed Chrome). Import is lazy at call time so the API still runs
+when the dependency/browser is absent."""
 
 import json
 import re
@@ -80,12 +81,12 @@ def _get_browser():
     _browser_pw = sync_playwright().start()
     try:
         _browser = _browser_pw.chromium.launch(
-            channel="chrome",
             headless=True,
             args=[f"--user-agent={_UA}", "--no-sandbox"],
         )
     except Exception:
         _browser = _browser_pw.chromium.launch(
+            channel="chrome",
             headless=True,
             args=[f"--user-agent={_UA}", "--no-sandbox"],
         )
