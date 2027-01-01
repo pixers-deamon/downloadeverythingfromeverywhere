@@ -18,6 +18,8 @@ UA = {
 TIMEOUT = 20
 BUDGET_S = 8.0
 BUDGET_EPISODE_S = 30.0
+# Browser-unlocked gates take ~15-25s each; only spend that when allowed.
+BUDGET_BROWSER_S = 90.0
 EP_ROW = re.compile(r"^(es|ps)(\d+)e(\d+)(?:-(\d+))?$", re.I)
 
 
@@ -215,13 +217,21 @@ def _order_for_resolve(rows):
     return sorted(rows, key=rank)
 
 
+def _budget_for(budget_s=None):
+    if budget_s:
+        return budget_s
+    import os
+
+    return BUDGET_BROWSER_S if os.environ.get("DEFE_CF_BROWSER") == "1" else BUDGET_S
+
+
 def _resolve(rows, t0, budget_s=None):
     if not rows:
         return []
     try:
         return resolve_many(
             _order_for_resolve(rows),
-            deadline=t0 + (budget_s or BUDGET_S),
+            deadline=t0 + _budget_for(budget_s),
             workers=2,
         )
     except Exception:

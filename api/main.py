@@ -10,6 +10,7 @@ import os
 import pkgutil
 import re
 import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -32,6 +33,8 @@ from scrapers._alive import drop_dead
 # Lower = start sooner. Direct/API first; CF/ad-wall/captcha last.
 CONCURRENCY = int(os.environ.get("DEFE_CONCURRENCY", "8"))
 LANES = int(os.environ.get("DEFE_LANES", "8"))
+# Separate pool for drop_dead probes so they can never starve scraper calls.
+_ALIVE_CONCURRENCY = 6
 SITE_DEADLINE_S = 10.0
 HUNT_DEADLINE_S = 40.0
 DROP_DEAD_S = 3.0
@@ -41,7 +44,9 @@ CACHE_TTL_MISS_CF = 20.0
 CACHE_MAX = 1500
 SKIP_FAILS = 2
 SKIP_FOR_S = 60.0
-SITE_TIMEOUT_OVERRIDES = {"cinefreak": 35.0}
+SITE_TIMEOUT_OVERRIDES = {
+    "cinefreak": 100.0 if os.environ.get("DEFE_CF_BROWSER") == "1" else 35.0,
+}
 
 SITE_RANK = {
     "phonofilm": 10,
@@ -195,7 +200,30 @@ def load_scrapers() -> list[dict[str, Any]]:
 
 
 SCRAPERS = load_scrapers()
-_executor = ThreadPoolExecutor(max_workers=CONCURRENCY)
+_executor_lock = threading.Lock()
+_thread_timeouts = 0
+
+
+def _replace_executor() -> None:
+    global _thread_timeouts
+    with _executor_lock:
+        _thread_timeouts += 1
+        if _thread_timeouts < 3:
+            return
+        _thread_timeouts = 0
+    # Retire the wedged pool and start fresh. Timed-out threads may linger
+    # on dead sockets, but new hunts get clean workers immediately.
+    global _executor
+    old = _executor
+    _executor = ThreadPoolExecutor(max_workers=max(4, CONCURRENCY + 2))
+    try:
+        old.shutdown(wait=False)
+    except Exception:
+        pass
+
+
+_executor = ThreadPoolExecutor(max_workers=max(4, CONCURRENCY + 2))
+_alive_executor = ThreadPoolExecutor(max_workers=_ALIVE_CONCURRENCY)
 _site_slots = asyncio.Semaphore(CONCURRENCY)
 _lane_lock = asyncio.Lock()
 
@@ -581,11 +609,16 @@ def link_key(url: str) -> str:
     return url
 
 
+_GATE_URL_RE = re.compile(r"(?:^|//)[^/]*cinecloud\.top/f/", re.I)
+
+
 def normalize_items(items: list[Any], type_tag: str, title: str = "") -> list[dict]:
     out, seen = [], set()
     for it in items or []:
         url = link_url(it)
         if not url or not url.startswith("http"):
+            continue
+        if _GATE_URL_RE.search(url):
             continue
         key = link_key(url)
         if key in seen:
@@ -642,6 +675,7 @@ async def call_scraper_async(s: dict, mode: str, kw: dict, timeout: float = SITE
             timeout=limit,
         )
     except asyncio.TimeoutError:
+        _replace_executor()
         return None
     except Exception:
         return []
@@ -750,7 +784,7 @@ async def _hunt_events(body: Body, request: Request) -> AsyncIterator[bytes]:
                 loop = asyncio.get_running_loop()
                 try:
                     links = await asyncio.wait_for(
-                        loop.run_in_executor(_executor, drop_dead, links),
+                        loop.run_in_executor(_alive_executor, drop_dead, links),
                         timeout=DROP_DEAD_S,
                     )
                 except Exception:
@@ -780,7 +814,7 @@ async def _hunt_events(body: Body, request: Request) -> AsyncIterator[bytes]:
 
     async def run_all():
         try:
-            await asyncio.wait_for(asyncio.gather(*(one(s) for s in sites)), timeout=HUNT_DEADLINE_S)
+            await asyncio.wait_for(asyncio.gather(*(one(s) for s in sites)), timeout=max(HUNT_DEADLINE_S, 110.0))
         except (asyncio.TimeoutError, asyncio.CancelledError):
             pass
         await q.put(None)
@@ -822,10 +856,16 @@ async def _hunt_events(body: Body, request: Request) -> AsyncIterator[bytes]:
         yield (json.dumps({"t": "done", "found": found, "total": total}) + "\n").encode()
 
 
+def _executor_ok() -> bool:
+    """False when the scraper pool is wedged (repeated timeouts, no progress)."""
+    return _thread_timeouts < 3
+
+
 @app.get("/health")
 async def health():
     ranked = sorted((s["name"] for s in SCRAPERS), key=hunt_key)
     lanes = _queue_lanes()
+    workers = _executor._work_queue.qsize() if hasattr(getattr(_executor, "_work_queue", None), "qsize") else 0
     return {
         "ok": True,
         "scrapers": len(SCRAPERS),
@@ -833,6 +873,8 @@ async def health():
         "hunts": sum(lanes),
         "shortest": min(lanes) if lanes else 0,
         "lanes": lanes,
+        "executor_ok": _executor_ok(),
+        "executor_backlog": workers,
     }
 
 

@@ -49,8 +49,21 @@ def _fetch(url: str, ua: str) -> tuple[int, str, str]:
     try:
         from scrapers._http import create_scraper
 
-        r = create_scraper().get(url, timeout=TIMEOUT, headers={"User-Agent": ua}, allow_redirects=True)
-        return int(r.status_code or 0), (r.text or "")[:32768], getattr(r, "url", url) or url
+        r = create_scraper().get(url, timeout=TIMEOUT, headers={"User-Agent": ua}, allow_redirects=True, stream=True)
+        try:
+            buf = bytearray()
+            for chunk in r.iter_content(8192):
+                if not chunk:
+                    continue
+                buf.extend(chunk[:32768])
+                if len(buf) >= 32768:
+                    break
+            return int(r.status_code or 0), bytes(buf[:32768]).decode("utf-8", "replace"), getattr(r, "url", url) or url
+        finally:
+            try:
+                r.close()
+            except Exception:
+                pass
     except Exception:
         pass
     req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept": "*/*"})

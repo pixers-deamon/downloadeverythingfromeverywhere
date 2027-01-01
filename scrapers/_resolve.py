@@ -2,7 +2,7 @@
 import os
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import base64
 import codecs
@@ -164,16 +164,22 @@ def _probe(s, url):
     # gate pages themselves are HTML by design and must be kept.
     if _CC_GATE_RE.search(url or ""):
         return True
-    r = _get(s, url, timeout=5, headers={"Range": "bytes=0-0", "Accept": "*/*"}, allow_redirects=True)
+    r = _get(s, url, timeout=5, headers={"Range": "bytes=0-0", "Accept": "*/*"}, allow_redirects=True, stream=True)
     if r is None:
         return True
-    code = int(getattr(r, "status_code", 0) or 0)
-    if code == 429:  # rate-limited by host; link may still be fine for the user
-        return True
-    if code not in (200, 206):
-        return False
-    ct = str(r.headers.get("content-type") or "").lower()
-    return not re.search(r"text/html|application/json|text/xml|application/xml", ct)
+    try:
+        code = int(getattr(r, "status_code", 0) or 0)
+        if code == 429:  # rate-limited by host; link may still be fine for the user
+            return True
+        if code not in (200, 206):
+            return False
+        ct = str(r.headers.get("content-type") or "").lower()
+        return not re.search(r"text/html|application/json|text/xml|application/xml", ct)
+    finally:
+        try:
+            r.close()
+        except Exception:
+            pass
 
 
 def _uniq(urls):
@@ -444,10 +450,16 @@ def _hubcloud(s, url, referer=None):
 
 
 def _viking(s, url):
-    r = _get(s, url, allow_redirects=True, headers={"Range": "bytes=0-0"})
+    r = _get(s, url, allow_redirects=True, headers={"Range": "bytes=0-0"}, stream=True)
     if not r:
         return [url]
-    final = r.url or url
+    try:
+        final = r.url or url
+    finally:
+        try:
+            r.close()
+        except Exception:
+            pass
     return [final] if "/download/" in final else [url]
 
 
@@ -509,7 +521,8 @@ def closer(s, url, referer=None):
             d = _cinecloud_direct(s, url)
         except Exception:
             d = None
-        return [d] if d else [url]
+        # Never surface the gate itself: it is a Turnstile wall, not a download.
+        return [d] if d else []
     return [url]
 
 
@@ -569,9 +582,24 @@ def resolve_many(items, limit=12, deadline=None, workers=4, probe_final=True):
             _local.deadline = None
 
     parts = {}
-    with ThreadPoolExecutor(max_workers=n) as pool:
-        for idx, res in pool.map(work, range(len(full))):
-            parts[idx] = res
+    pool = ThreadPoolExecutor(max_workers=n)
+    try:
+        futs = {pool.submit(work, i): i for i in range(len(full))}
+        harvest_deadline = (deadline + 2.0) if deadline is not None else None
+        timeout = None
+        if harvest_deadline is not None:
+            timeout = max(0.0, harvest_deadline - time.monotonic())
+        try:
+            for f in as_completed(futs, timeout=timeout):
+                try:
+                    idx, res = f.result()
+                    parts[idx] = res
+                except Exception:
+                    continue
+        except Exception:
+            pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     out, seen = [], set()
     for i in range(len(full)):
         for x in parts.get(i, []):
